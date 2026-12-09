@@ -1,51 +1,87 @@
+
 export default {
     async fetch(request, env) {
-        const API_KEY = env.API_KEY;
         const url = new URL(request.url);
+
+        // Health check
+        if (request.method === "GET" && url.pathname === "/health") {
+            return json({ status: "ok", service: "image-generation-api" });
+        }
+
+        // Only accept POST requests to /
+        if (request.method !== "POST" || url.pathname !== "/") {
+            return json({ error: "Not found or method not allowed" }, 404);
+        }
+
+        // Check API key configuration
+        if (!env.API_KEY) {
+            return json({ error: "API key is not configured" }, 500);
+        }
+
+        // Authenticate request
         const auth = request.headers.get("Authorization");
 
-        // 🔐 Simple API key check
-        if (auth !== `Bearer ${API_KEY}`) {
+        if (auth !== `Bearer ${env.API_KEY}`) {
             return json({ error: "Unauthorized" }, 401);
         }
 
-        // 🚫 Only allow POST requests to /
-        if (request.method !== "POST" || url.pathname !== "/") {
-            return json({ error: "Not allowed" }, 405);
-        }
-
         try {
-            const { prompt } = await request.json();
+            // Read and validate request body
+            const body = await request.json();
+            const prompt = body.prompt;
 
-            if (!prompt) return json({ error: "Prompt is required" }, 400);
+            if (typeof prompt !== "string" || !prompt.trim()) {
+                return json({ error: "A valid prompt is required" }, 400);
+            }
 
-            // Choose model from the following list:
-            // "@cf/blackforestlabs/ux-1-schnell"
-            // "@cf/bytedance/stable-diffusion-xl-lightning"
-            // "@cf/lykon/dreamshaper-8-lcm"
-            // "@cf/runwayml/stable-diffusion-v1-5-img2img"
-            // "@cf/runwayml/stable-diffusion-v1-5-inpainting"
-            // "@cf/stabilityai/stable-diffusion-xl-base-1.0"
+            if (prompt.length > 2048) {
+                return json({ error: "Prompt must be 2048 characters or fewer" }, 400);
+            }
 
-            // 🧠 Generate image from prompt
+            // Generate image using Cloudflare Workers AI
             const result = await env.AI.run(
-                "@cf/stabilityai/stable-diffusion-xl-base-1.0",
-                { prompt }
+                "@cf/black-forest-labs/flux-1-schnell",
+                {
+                    prompt: prompt.trim(),
+                    steps: 4
+                }
             );
 
-            return new Response(result, {
-                headers: { "Content-Type": "image/jpeg" },
+            // Convert the returned base64 image into binary data
+            if (!result || !result.image) {
+                throw new Error("The AI model returned no image");
+            }
+
+            const binary = atob(result.image);
+            const bytes = new Uint8Array(binary.length);
+
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+            }
+
+            return new Response(bytes, {
+                headers: {
+                    "Content-Type": "image/jpeg",
+                    "Cache-Control": "no-store"
+                }
             });
+
         } catch (err) {
-            return json({ error: "Failed to generate image", details: err.message }, 500);
+            console.error("Image generation failed:", err);
+
+            return json({
+                error: "Image generation failed. Please try again."
+            }, 500);
         }
     },
 };
 
-// 📦 Function to return JSON responses
+// Helper function for JSON responses
 function json(data, status = 200) {
     return new Response(JSON.stringify(data), {
         status,
-        headers: { "Content-Type": "application/json" },
+        headers: {
+            "Content-Type": "application/json"
+        }
     });
 }

@@ -1,0 +1,10 @@
+
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cloudflare-image-generation-api",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-09",
+  "ai": {
+    "binding": "AI"
+  }
+}
